@@ -50,6 +50,7 @@ alarm_sound_html = f"""
 """
 
 # --- 4. LOGIKA PEMROSESAN VIDEO ---
+# --- GANTI BAGIAN CLASS VideoProcessor DENGAN INI ---
 class VideoProcessor:
     def __init__(self):
         self.start_time_closed = None
@@ -58,17 +59,26 @@ class VideoProcessor:
     def recv(self, frame):
         img = frame.to_ndarray(format="bgr24")
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        faces = face_cascade.detectMultiScale(gray, 1.3, 5)
         
-        status_mata = "MATA TIDAK TERDETEKSI"
-        color_status = (200, 200, 200)
+        # --- PERBAIKAN 1: SETTINGAN LEBIH SENSITIF ---
+        # scaleFactor: 1.1 (Lebih teliti) vs 1.3 (Lebih cepat tapi kurang teliti)
+        # minNeighbors: 3 (Lebih gampang deteksi wajah) vs 5 (Lebih ketat)
+        faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=3)
+        
+        status_mata = "Wajah Tidak Ada"
+        color_status = (100, 100, 100) # Abu-abu
         alarm_now = False
+        
+        # Variabel debug untuk ditampilkan di layar
+        debug_score = 0.0 
 
         for (x, y, w, h) in faces:
             cv2.rectangle(img, (x, y), (x+w, y+h), (255, 0, 0), 2)
             roi_gray = gray[y:y+h, x:x+w]
             roi_color = img[y:y+h, x:x+w]
-            eyes = eye_cascade.detectMultiScale(roi_gray)
+            
+            # Deteksi mata juga dilonggarkan (minNeighbors=3)
+            eyes = eye_cascade.detectMultiScale(roi_gray, scaleFactor=1.1, minNeighbors=3)
             
             if len(eyes) > 0:
                 (ex, ey, ew, eh) = eyes[0]
@@ -81,33 +91,50 @@ class VideoProcessor:
                 interpreter.set_tensor(input_d[0]['index'], eye_input)
                 interpreter.invoke()
                 prediction = interpreter.get_tensor(output_d[0]['index'])
+                
+                # Simpan skor probabilitas
                 probabilitas = prediction[0][0]
+                debug_score = probabilitas 
 
-                # LOGIKA: Sesuaikan > atau < jika hasil terbalik
-                if probabilitas > 0.5: 
+                # --- PERBAIKAN 2: AMBANG BATAS (THRESHOLD) ---
+                # Kalau merasa susah terdeteksi "Tertutup", coba naikkan angkanya
+                # Misal: ganti 0.5 jadi 0.6 atau 0.4 (Tergantung hasil debugmu)
+                THRESHOLD = 0.5 
+                
+                if probabilitas > THRESHOLD: 
                     status_mata = "TERBUKA"
-                    color_status = (0, 255, 0)
+                    color_status = (0, 255, 0) # Hijau
                     self.start_time_closed = None
                 else:
                     status_mata = "TERTUTUP"
-                    color_status = (0, 0, 255)
+                    color_status = (0, 0, 255) # Merah
                     
                     if self.start_time_closed is None:
                         self.start_time_closed = time.time()
                     
                     duration = time.time() - self.start_time_closed
-                    cv2.putText(img, f"Tutup: {duration:.1f}s", (10, 70),
+                    cv2.putText(img, f"Tutup: {duration:.1f}s", (10, 100),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
                     
-                    # Jika > 2 Detik -> ALARM
                     if duration > 2.0:
                         alarm_now = True
                         cv2.putText(img, "BANGUN!!!", (50, 200),
                                     cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 5)
                         cv2.rectangle(img, (0,0), (img.shape[1], img.shape[0]), (0,0,255), 20)
+            
+            else:
+                status_mata = "Mata Tidak Ketemu"
 
         self.alarm_active = alarm_now
+        
+        # Tampilkan Status
         cv2.putText(img, status_mata, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color_status, 2)
+        
+        # --- PERBAIKAN 3: TAMPILKAN SKOR ANGKA ---
+        # Ini penting biar kamu tahu kenapa dia bilang terbuka/tertutup
+        cv2.putText(img, f"Skor: {debug_score:.4f}", (10, 60), 
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
+
         return av.VideoFrame.from_ndarray(img, format="bgr24")
 
 # --- 5. TAMPILAN WEBCAM ---
